@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "DropContour.js" as Drop
 
 Window {
     id: win
@@ -28,6 +29,17 @@ Window {
     property point travelEnd: Qt.point(0,0)
     property point paintedCarrier: Qt.point(0,0)
     property var paintedCorners: []
+    property var paintedWake: [0, 0]
+    property var morphFromWake: []
+    readonly property var wake: {
+        if (reduced || (!travelling && !lab)) return [0, 0]
+        const v = Drop.wake(direction, timeMs, 67)
+        if (morphFromWake.length !== 2 || timeMs >= 50) return v
+        const t = timeMs / 50
+        const blend = t*t*(3-2*t)
+        return [morphFromWake[0]+(v[0]-morphFromWake[0])*blend,
+                morphFromWake[1]+(v[1]-morphFromWake[1])*blend]
+    }
     property var morphFromCorners: []
     readonly property real travelProgress: travelLead+(1-travelLead)*(1-Math.pow(1-Math.min(1,timeMs/190),3))
     readonly property point carrierPosition: travelling
@@ -68,6 +80,7 @@ Window {
         motion.stop()
         travelling = false
         morphFromCorners = []
+        morphFromWake = []
         direction = "none"
         timeMs = 220
     }
@@ -80,12 +93,14 @@ Window {
         const oldX = continuing ? paintedCarrier.x : carrierPosition.x
         const oldY = continuing ? paintedCarrier.y : carrierPosition.y
         const lastCorners = continuing ? paintedCorners : []
+        const lastWake = continuing ? [paintedWake[0], paintedWake[1]] : []
         const previous = selected
         motion.stop()
         travelling = false
         selected = set
         direction = vector || "none"
         morphFromCorners = lastCorners
+        morphFromWake = lastWake
         timeMs = reduced || !vector ? 220 : 0
         grid.forceActiveFocus(Qt.TabFocusReason)
         grid.positionViewAtIndex(set, GridView.Contain)
@@ -96,6 +111,7 @@ Window {
             travelling = hasGridFocus && previous !== set
             paintedCarrier = Qt.point(oldX,oldY)
             paintedCorners = lastCorners.length ? lastCorners : radiusSet()
+            paintedWake = lastWake.length ? lastWake : [wake[0], wake[1]]
             motion.restart()
         }
     }
@@ -155,6 +171,7 @@ Window {
             direction, t: timeMs, impulse, radii: radiusSet(), reduced, width: win.width, cols: columns,
             lab, firstFrameSeen, panelProgress, resultsProgress, closingPreview,
             travelling, carrierX:carrierPosition.x, carrierY:carrierPosition.y,
+            wakeX:wake[0], wakeY:wake[1], paintedWakeX:paintedWake[0], paintedWakeY:paintedWake[1],
             paintedCarrierX:paintedCarrier.x, paintedCarrierY:paintedCarrier.y,
             travelStartX:travelStart.x, travelStartY:travelStart.y,
             travelEndX:travelEnd.x, travelEndY:travelEnd.y,
@@ -189,6 +206,7 @@ Window {
         if (travelling) {
             paintedCarrier = carrierPosition
             paintedCorners = radiusSet()
+            paintedWake = [wake[0], wake[1]]
         }
         if (!firstFrameSeen) {
             firstFrameSeen = true
@@ -290,24 +308,42 @@ Window {
 
     component FocusForm: Canvas {
         property var corners: win.radiusSet()
-        // Restore the dark stroke only once the moving form is inside the
-        // destination's gap; while it crosses neighboring text, use only fill.
+        readonly property real pad: 40
+        property real tileWidth: grid.cellWidth-8
+        property real tileHeight: 67
+        property var tail: win.wake
+        readonly property real roomLeft: Math.max(0, win.carrierPosition.x-grid.contentX)
+        readonly property real roomRight: Math.max(0, grid.contentX+grid.width-win.carrierPosition.x-tileWidth)
+        readonly property real roomTop: Math.max(0, win.carrierPosition.y-grid.contentY)
+        readonly property real roomBottom: Math.max(0, grid.contentY+grid.height-win.carrierPosition.y-tileHeight)
+        readonly property real roomScale: Math.min(1,
+            tail[0] === 0 ? 1 : (tail[0] < 0 ? roomLeft : roomRight)/Math.abs(tail[0]),
+            tail[1] === 0 ? 1 : (tail[1] < 0 ? roomTop : roomBottom)/Math.abs(tail[1]))
+        onTailChanged: requestPaint()
+        onRoomScaleChanged: requestPaint()
+        // A quiet outline follows the wake. Restore the dark focus stroke
+        // after the deformation drains so a dark seam never crosses a label.
         property real contourStrength: !win.travelling ? 1 :
            win.travelProgress < .985 ? 0 : (win.travelProgress-.985)/.015
         onContourStrengthChanged: requestPaint()
+        onTileWidthChanged: requestPaint()
+        onTileHeightChanged: requestPaint()
         onCornersChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onPaint: {
             const c=getContext("2d"); c.reset(); c.clearRect(0,0,width,height)
-            const a=corners[0], b=corners[1], d=corners[2], e=corners[3]
-            const w=width-3, h=height-3
-            c.translate(1.5,1.5)
-            c.beginPath(); c.moveTo(a,0); c.lineTo(w-b,0); c.arcTo(w,0,w,b,b)
-            c.lineTo(w,h-d); c.arcTo(w,h,w-d,h,d); c.lineTo(e,h); c.arcTo(0,h,0,h-e,e)
-            c.lineTo(0,a); c.arcTo(0,0,a,0,a); c.closePath()
+            c.translate(pad+1.5,pad+1.5)
+            Drop.path(c,tileWidth-3,tileHeight-3,corners,tail[0]*roomScale,tail[1]*roomScale)
             c.fillStyle=win.accent; c.fill()
-            if (contourStrength>.01) { c.globalAlpha=contourStrength; c.strokeStyle=win.accentInk; c.lineWidth=2; c.stroke() }
+            if (contourStrength < 1) {
+                c.globalAlpha=.48*(1-contourStrength)
+                c.strokeStyle="#52723b"; c.lineWidth=1.65; c.stroke()
+            }
+            if (contourStrength > .01) {
+                c.globalAlpha=contourStrength
+                c.strokeStyle=win.accentInk; c.lineWidth=2; c.stroke()
+            }
         }
     }
 
@@ -402,8 +438,8 @@ Window {
                 parent: grid.contentItem
                 z: 1
                 visible: grid.activeFocus && win.resultCount > 0
-                width: grid.cellWidth-8; height: 67
-                x: win.carrierPosition.x; y: win.carrierPosition.y
+                width: tileWidth+2*pad; height: tileHeight+2*pad
+                x: win.carrierPosition.x-pad; y: win.carrierPosition.y-pad
                 Accessible.ignored: true
             }
 
