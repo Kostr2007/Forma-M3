@@ -22,7 +22,8 @@ const assert=(x,detail)=>{if(!x)throw Error(typeof detail==='string'?detail:JSON
 const state=b=>b.evaluate('window.formaWorkspace.state');
 const sound=b=>b.evaluate(`({ ...window.__formaAVQA.events, enabled:window.FormaSound?.enabled, visible:document.visibilityState,
   contexts:window.__formaAVQA.ctxs.map(x=>({state:x.state,time:x.currentTime})) })`);
-const cue=(snapshot,name)=>snapshot.starts.filter(x=>x.frames===({panel:7056,snap:6673,space:11232})[name]);
+const cueSpecs={panel:{frames:3648,peak:.087005615234375,pcm:'48689c53'},snap:{frames:3192,peak:.115997314453125,pcm:'10907e5b'},space:{frames:6096,peak:.100982666015625,pcm:'f5145a81'}};
+const cue=(snapshot,name)=>snapshot.starts.filter(x=>{const y=cueSpecs[name];return x.frames===y.frames&&x.rate===24000&&x.pcm===y.pcm&&Math.abs(x.peak-y.peak)<1e-7;});
 const rect=(b,sel)=>b.evaluate(`(() => {const e=document.querySelector(${qdata(sel)});if(!e)return null;const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()`);
 const gap=(a,b)=>Math.max(...a.map((x,i)=>Math.abs(x-b[i])));
 const esc='\uE00C', right='\uE014', alt='\uE00A', enter='\uE006';
@@ -77,8 +78,11 @@ function preload(){
   patch(window.AudioParam?.prototype,'setTargetAtTime',(node,args)=>ev.targets.push({gain:args[0],when:args[1],tau:args[2],t:now()}));
   patch(window.AudioBufferSourceNode?.prototype,'start',(node,args)=>{
     const buffer=node.buffer,x=buffer?.getChannelData(0);
-    let peak=0;if(x)for(const y of x)peak=Math.max(peak,Math.abs(y));
-    ev.starts.push({frames:buffer?.length,rate:buffer?.sampleRate,peak,first:x?.[0],last:x?.at(-1),t:now()});
+    let peak=0, f=0x811c9dc5;if(x)for(const y of x){
+      peak=Math.max(peak,Math.abs(y));const v=Math.round(y*32768);
+      f=Math.imul(f^(v&255),0x01000193);f=Math.imul(f^((v>>8)&255),0x01000193);
+    }
+    ev.starts.push({frames:buffer?.length,rate:buffer?.sampleRate,peak,pcm:(f>>>0).toString(16),first:x?.[0],last:x?.at(-1),t:now()});
     const id=ev.starts.length;node.addEventListener('ended',()=>ev.ended.push({id,t:now()}),{once:true});
   });
   patch(window.AudioBufferSourceNode?.prototype,'stop',(node,args)=>ev.stops.push({t:now(),at:args[0]}));
@@ -107,10 +111,11 @@ async function arm(b,selector){
     document.addEventListener('click',function hit(e){
       const candidate=e.target.closest(${qdata(selector)});if(!candidate)return;
       document.removeEventListener('click',hit,true);
-      const miniature=candidate.querySelector('.mini');
+      const miniature=candidate.querySelector('.mini,.app-icon');
       const m=(miniature||candidate).getBoundingClientRect();
-      const source=candidate.dataset.space!==undefined?[m.x+m.width*.18,m.y+m.height*.72,m.width*.64,7]:
-        [m.x+m.width*(candidate.dataset.preset==='main'?.65:.5)-1.5,m.y+8,3,Math.max(12,m.height-16)];
+      const source=candidate.dataset.space!==undefined?[m.x+m.width*.18,m.y+m.height*.72,m.width*.64,7]
+        : candidate.dataset.app||candidate.dataset.dock||candidate.dataset.overviewApp ? [m.x+m.width*.22,m.y+m.height*.79,m.width*.56,3]
+        : [m.x+m.width*(candidate.dataset.preset==='main'?.65:.5)-1.5,m.y+8,3,Math.max(12,m.height-16)];
       const t0=performance.now();
       let n=0;
       const sample=()=>{
@@ -122,7 +127,8 @@ async function arm(b,selector){
           kind:c.dataset.motionKind,aria:c.getAttribute('aria-hidden'),pointer:s.pointerEvents,text:c.textContent,
           shapeCount:document.querySelectorAll('#motion-mark').length,
           state:ws.current,layout:ws.spaces[ws.current].layout,
-          windows:windowSet.map(x=>({id:x.dataset.window,opacity:+getComputedStyle(x).opacity||0,aria:x.getAttribute('aria-hidden')}))});
+          windows:windowSet.map(x=>({id:x.dataset.window,opacity:+getComputedStyle(x).opacity||0,aria:x.getAttribute('aria-hidden'),
+          translate:getComputedStyle(x).translate,anim:x.getAnimations().map(a=>a.effect.getTiming().duration),rect:coords(x.getBoundingClientRect())}))});
       };
       queueMicrotask(sample);
       const next=()=>{sample();if(++n<24)requestAnimationFrame(next);};requestAnimationFrame(next);
@@ -159,7 +165,12 @@ try{
     // Script click under live user activation remains synthetic; never grant consent.
     await b.evaluate(`document.querySelector(${qdata(audio)}).click()`);
     assert(!(await sound(b)).enabled&&(await sound(b)).contextsCreated===0,'untrusted toggle enabled WebAudio');
-    await b.key(esc); await b.click('[data-launcher]');await b.click('[data-app=editor]');await later();
+    await b.key(esc); await b.click('[data-launcher]');await arm(b,'[data-app=editor]');
+    await b.click('[data-app=editor]');await pause(112);await capture(b,'launch-live');await later();
+    const entry=await motion(b), launch=assertTrajectory(entry,'launch');
+    assert(launch.first.windows.some(w=>w.id==='editor'&&w.opacity===1&&w.anim.includes(208)),launch);
+    assert(new Set(entry.flatMap(s=>s.windows.filter(x=>x.id==='editor').map(x=>x.rect.slice(0,2).map(Math.round).join(',')))).size>=3,entry);
+    report.launchMotion=launch;
     await b.click('[data-snap]');await arm(b,'[data-preset=split]');
     await b.click('[data-preset=split]');
     await pause(225);await capture(b,'snap-live');
@@ -215,7 +226,7 @@ try{
     const snapped=await sound(b);assert(cue(snapped,'snap').length===1,snapped);
     await b.keyChord(alt,'2');await later();
     const switched=await sound(b);assert(cue(switched,'space').length===1,switched);
-    assert(switched.starts.length===3&&switched.starts.every(x=>x.rate===48000&&x.peak>0&&x.peak<=.11&&x.first===0&&x.last===0),switched);
+    assert(switched.starts.length===3&&switched.starts.every(x=>x.rate===24000&&x.peak>0&&x.peak<=.13&&x.first===0&&x.last===0),switched);
     return switched.starts;
   });
   await test('Rapid repeat is not queued, no typing/hover/confirmation-cancel noise',async()=>{
@@ -245,6 +256,32 @@ try{
     assert(silent.starts.length===off.starts.length&&silent.contextsCreated===1,silent);
     return {gain:off.targets.at(-1).gain,voicesStopped:off.stops.length};
   });
+  await test('Explicit popover exit immediately restores focus and retires only an inert empty shell',async()=>{
+    if((await state(b)).pop)await b.key(esc);
+    await b.click('[data-launcher]');await later();
+    await b.key(esc);
+    const pose=await b.evaluate(`(() => {const e=document.querySelector('#popover');return {logical:formaWorkspace.state.pop,hidden:e.hidden,
+      attrs:[e.inert,e.getAttribute('aria-hidden')],text:e.textContent,children:e.children.length,focused:document.activeElement?.hasAttribute('data-launcher'),
+      times:e.getAnimations().map(a=>a.effect.getTiming().duration)};})()`);
+    assert(pose.logical===''&&pose.attrs[0]&&pose.attrs[1]==='true'&&pose.text===''&&pose.children===0&&pose.focused,pose);
+    assert(!pose.hidden&&pose.times.includes(144),pose);
+    await later(235);
+    assert(await b.evaluate("document.querySelector('#popover').hidden&&document.querySelector('#popover').getAnimations().length===0"),'lingering exit overlay');
+    return pose;
+  });
+  await test('Rapid window close removes editor carrier and restores an existing window',async()=>{
+    if((await state(b)).current!==0){await b.keyChord(alt,'1');await waitNoMark(b);await later();}
+    if(await b.evaluate(`!!document.querySelector(${qdata(editor)})`))await b.click('[data-close-window=editor]');
+    await later();
+    await b.click('[data-dock=editor]');
+    const early=await b.evaluate("({moving:document.querySelector('#motion-mark').dataset.motionKind==='launch',cur:formaWorkspace.state.current})");
+    assert(early.moving&&early.cur===0,early);
+    await b.click('[data-close-window=editor]');
+    const closed=await b.evaluate(`({mark:document.querySelector('#motion-mark').hidden,exists:!!document.querySelector('[data-window=editor]'),
+     focus:document.activeElement.dataset.window,apps:formaWorkspace.state.spaces[0].apps})`);
+    assert(closed.mark&&!closed.exists&&closed.focus==='files'&&closed.apps.join(',')==='files',closed);
+    return closed;
+  });
   await test('No uncaught errors',async()=>{
     const errors=b.events.filter(x=>x.method==='log.entryAdded'&&x.params.level==='error'&&x.params.source&&!x.params.text.includes('/favicon.ico'));
     assert(errors.length===0,errors.map(e=>e.params.text));
@@ -256,7 +293,9 @@ try{
   await test('OS reduced motion has no marker or moving geometry; sound consent remains independent',async()=>{
     assert((await state(reduced)).reduced,'OS reduced preference not honored');
     await reduced.click(quick); await reduced.click(audio); await reduced.key(esc);await audioRunning(reduced);
-    await reduced.click('[data-launcher]');await reduced.click('[data-app=editor]');await later();
+    await reduced.click('[data-launcher]');await arm(reduced,'[data-app=editor]');await reduced.click('[data-app=editor]');await later();
+    assert((await motion(reduced)).filter(x=>x.windows.some(y=>y.id==='editor')).every(x=>!x.mark&&!x.windows.some(w=>w.anim.length)),
+           'reduced app launch created an overlay/motion');
     await reduced.click('[data-snap]');await later();
     await arm(reduced,'[data-preset=split]');await reduced.click('[data-preset=split]');await later();
     const actual=await motion(reduced);

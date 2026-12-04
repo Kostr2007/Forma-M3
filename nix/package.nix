@@ -12,7 +12,7 @@ let
 in
 stdenvNoCC.mkDerivation {
   pname = "forma-m3";
-  version = "0.3.0-alpha";
+  version = "0.4.0-alpha";
   src = ../prototype;
   dontBuild = true;
   installPhase = ''
