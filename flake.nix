@@ -49,6 +49,9 @@
               entry="$("${package}/bin/forma-m3" --print-path)"
               test "$entry" = "${package}/share/forma-m3/index.html"
               test -s "$entry"
+              workspace="$("${package}/bin/forma-m3" --workspace-path)"
+              test "$workspace" = "${package}/share/forma-m3/workspace.html"
+              test -s "$workspace"
               desktop-file-validate "${package}/share/applications/forma-m3.desktop"
               "${package}/bin/forma-m3" --help >/dev/null
               if "${package}/bin/forma-m3" --invalid >/dev/null 2>&1; then

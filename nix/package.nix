@@ -12,12 +12,13 @@ let
 in
 stdenvNoCC.mkDerivation {
   pname = "forma-m3";
-  version = "0.1.0-alpha";
+  version = "0.2.0-alpha";
   src = ../prototype;
   dontBuild = true;
   installPhase = ''
     runHook preInstall
     test -s index.html
+    test -s workspace.html
     mkdir -p "$out/bin" "$out/share/forma-m3" "$out/share/applications"
     cp -R . "$out/share/forma-m3"
     ln -s "${desktopEntry}/share/applications/forma-m3.desktop" "$out/share/applications/forma-m3.desktop"
