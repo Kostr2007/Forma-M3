@@ -478,11 +478,9 @@ Window {
                     id: badge
                     x: 15; width: 39; height: 39; radius: 14
                     anchors.verticalCenter: parent.verticalCenter
-                    color: tile.focused ? win.surface : win.badgeColors[tile.index%win.badgeColors.length]
-                    // The badge marks the destination immediately; unlike the
-                    // accent carrier it never moves and never covers a label.
-                    border.width: tile.focused && win.travelling ? 1.5 : 0
-                    border.color: win.accentInk
+                    // The badge is an app identity, not a second focus indicator.
+                    // Keep both its fill and stroke stable throughout the transfer.
+                    color: win.badgeColors[tile.index%win.badgeColors.length]
                     AppGlyph { anchors.centerIn: parent; width: 23; height: 23; appId: tile.modelData.id }
                 }
                 Column {

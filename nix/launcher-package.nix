@@ -2,7 +2,7 @@
 
 stdenv.mkDerivation {
   pname = "forma-launcher-preview";
-  version = "0.3.0-alpha";
+  version = "0.3.1-alpha";
   src = ../launcher;
   nativeBuildInputs = [ cmake ninja wrapQtAppsHook ];
   buildInputs = [ qtbase qtdeclarative ];
