@@ -19,7 +19,7 @@ int main(int argc, char **argv)
     cli.addHelpOption();
     cli.addOption({"preview", "No-op mode (also the default)."});
     cli.addOption({"query", "Populate the search field for QA.", "text"});
-    cli.addOption({"reduced", "Disable directional spatial response."});
+    cli.addOption({"reduced", "Disable live spatial motion and fades."});
     cli.addOption({"frame", "Hold and describe a QA frame (0…220 ms).", "ms"});
     cli.addOption({"direction", "Direction for frame QA.", "direction", "right"});
     cli.addOption({"output", "Write PNG of a sampled frame.", "file"});
@@ -41,7 +41,7 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("catalog", &catalog);
     engine.setInitialProperties({{"reduced", cli.isSet("reduced")}, {"initialQuery", cli.value("query")},
-                                 {"width", width}});
+                                 {"width", width}, {"lab", cli.isSet("frame")}});
     engine.load(QUrl("qrc:/Launcher.qml"));
     if (engine.rootObjects().isEmpty()) return EXIT_FAILURE;
     auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());

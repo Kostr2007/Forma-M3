@@ -17,6 +17,23 @@ Window {
     property color accent: "#bbf482"
     property color accentInk: "#16250e"
     property bool reduced: false
+    property bool lab: false
+    property bool firstFrameSeen: false
+    property bool closingPreview: false
+    property real panelProgress: reduced || lab ? 1 : 0
+    property real resultsProgress: 1
+    property bool travelling: false
+    property real travelLead: 0
+    property point travelStart: Qt.point(0,0)
+    property point travelEnd: Qt.point(0,0)
+    property point paintedCarrier: Qt.point(0,0)
+    property var paintedCorners: []
+    property var morphFromCorners: []
+    readonly property real travelProgress: travelLead+(1-travelLead)*(1-Math.pow(1-Math.min(1,timeMs/190),3))
+    readonly property point carrierPosition: travelling
+        ? Qt.point(travelStart.x+(travelEnd.x-travelStart.x)*travelProgress,
+                   travelStart.y+(travelEnd.y-travelStart.y)*travelProgress)
+        : tilePoint(selected)
     property string initialQuery: ""
     property int selected: 0
     property int columns: width >= 820 ? 3 : 2
@@ -36,17 +53,71 @@ Window {
         const dy = (d.includes("down") ? 1 : 0)-(d.includes("up") ? 1 : 0)
         const norm = Math.abs(dx)+Math.abs(dy)
         const corners = [[-1,-1],[1,-1],[1,1],[-1,1]]
-        return corners.map(c => 21.5+(norm ? (-c[0]*dx-c[1]*dy)/norm*impulse : 0))
+        const shape = corners.map(c => 21.5+(norm ? (-c[0]*dx-c[1]*dy)/norm*impulse : 0))
+        const blend = Math.min(1,timeMs/38)
+        return morphFromCorners.length === 4 && blend < 1
+            ? shape.map((r,i) => morphFromCorners[i]+(r-morphFromCorners[i])*blend)
+            : shape
+    }
+    function tilePoint(index) {
+        const node = grid.itemAtIndex(index)
+        return node ? Qt.point(node.x,node.y)
+                    : Qt.point((index%columns)*grid.cellWidth,grid.originY+Math.floor(index/columns)*grid.cellHeight)
+    }
+    function stopCarrier() {
+        motion.stop()
+        travelling = false
+        morphFromCorners = []
+        direction = "none"
+        timeMs = 220
     }
     function navigate(set, vector) {
-        if (catalog.pending || set < 0 || set >= resultCount) return
+        if (closingPreview || catalog.pending || set < 0 || set >= resultCount) return
+        const hasGridFocus = grid.activeFocus
+        const continuing = travelling && hasGridFocus
+        // QPointF properties are live value wrappers in QML; copy the scalar
+        // coordinates before selected changes underneath the wrapper.
+        const oldX = continuing ? paintedCarrier.x : carrierPosition.x
+        const oldY = continuing ? paintedCarrier.y : carrierPosition.y
+        const lastCorners = continuing ? paintedCorners : []
+        const previous = selected
+        motion.stop()
+        travelling = false
         selected = set
         direction = vector || "none"
-        motion.stop()
+        morphFromCorners = lastCorners
         timeMs = reduced || !vector ? 220 : 0
-        if (!reduced && vector) motion.restart()
         grid.forceActiveFocus(Qt.TabFocusReason)
         grid.positionViewAtIndex(set, GridView.Contain)
+        if (!reduced && vector) {
+            travelStart = Qt.point(oldX,oldY)
+            travelEnd = tilePoint(set)
+            travelLead = continuing ? 0 : .065
+            travelling = hasGridFocus && previous !== set
+            paintedCarrier = Qt.point(oldX,oldY)
+            paintedCorners = lastCorners.length ? lastCorners : radiusSet()
+            motion.restart()
+        }
+    }
+    function closePreview() {
+        if (closingPreview) return
+        closingPreview = true
+        intro.stop()
+        if (reduced || lab || panelProgress < .03) close()
+        else outro.restart()
+    }
+    function panelOffset() {
+        // The small spatial overshoot is independent of monotonic opacity.
+        // It is our desktop motion curve, not a Google spring token.
+        if (closingPreview) return 15*(1-panelProgress)
+        if (panelProgress <= .86) return 15*(1-panelProgress/.86)
+        return -1.2*Math.sin(Math.PI*(panelProgress-.86)/.14)
+    }
+    function revealResults() {
+        if (reduced || lab || !firstFrameSeen || closingPreview) return
+        reveal.stop()
+        resultsProgress = 0
+        reveal.restart()
     }
     function step(key) {
         const col = selected % columns
@@ -59,7 +130,7 @@ Window {
         return true
     }
     function activate(index) {
-        if (!catalog.ready || catalog.pending || index < 0 || index >= resultCount) return
+        if (closingPreview || !catalog.ready || catalog.pending || index < 0 || index >= resultCount) return
         const result = catalog.results[index]
         mockId = result.id
         mockTitle = result.name
@@ -67,7 +138,7 @@ Window {
         acknowledge.restart()
     }
     function sample(ms, vector) {
-        motion.stop()
+        stopCarrier()
         direction = vector
         timeMs = reduced ? 220 : ms
         selected = Math.min(resultCount-1, (vector.includes("down") ? columns : 0) + (vector.includes("right") ? 1 : 0))
@@ -82,13 +153,18 @@ Window {
         return JSON.stringify({ready: catalog.ready, pending: catalog.pending, count: resultCount, query: search.text,
             selected: result ? result.id : "", ids: catalog.results.map(app => app.id), mock: mockId, focus: search.activeFocus ? "search" : grid.activeFocus ? "grid" : "",
             direction, t: timeMs, impulse, radii: radiusSet(), reduced, width: win.width, cols: columns,
+            lab, firstFrameSeen, panelProgress, resultsProgress, closingPreview,
+            travelling, carrierX:carrierPosition.x, carrierY:carrierPosition.y,
+            paintedCarrierX:paintedCarrier.x, paintedCarrierY:paintedCarrier.y,
+            travelStartX:travelStart.x, travelStartY:travelStart.y,
+            travelEndX:travelEnd.x, travelEndY:travelEnd.y,
             focusRect: item && grid.activeFocus ? {w:item.width,h:item.height,iconX:item.badgeX,iconRight:item.badgeRight,
                 labelX:item.labelX,labelRight:item.labelRight,
                 clip:item.labelRight>item.width || item.badgeRight>item.width} : null})
     }
     function resetFilter() {
         selected = 0
-        direction = "none"; timeMs = 220
+        stopCarrier()
         mockTitle = ""
         catalog.search(search.text)
     }
@@ -96,6 +172,8 @@ Window {
     Connections {
         target: catalog
         function onResultsChanged() {
+            win.stopCarrier()
+            win.revealResults()
             if (win.selected < 0 || win.selected >= win.resultCount) win.selected = 0
             if (win.resultCount === 0 && grid.activeFocus) search.forceActiveFocus(Qt.TabFocusReason)
         }
@@ -105,14 +183,46 @@ Window {
         search.forceActiveFocus()
     }
     onActiveChanged: if (active && !activeFocusItem) search.forceActiveFocus()
-    NumberAnimation { id: motion; target: win; property: "timeMs"; from: 0; to: 220; duration: 220 }
+    onColumnsChanged: if (grid) stopCarrier()
+    onWidthChanged: if (grid) stopCarrier()
+    onFrameSwapped: {
+        if (travelling) {
+            paintedCarrier = carrierPosition
+            paintedCorners = radiusSet()
+        }
+        if (!firstFrameSeen) {
+            firstFrameSeen = true
+            if (!reduced && !lab && !closingPreview) Qt.callLater(() => {
+                if (!closingPreview) intro.start()
+            })
+        }
+    }
+    onClosing: event => {
+        if (closingPreview) return
+        if (reduced || lab || panelProgress < .03) {
+            closingPreview = true
+            return
+        }
+        event.accepted = false
+        closePreview()
+    }
+    NumberAnimation {
+        id: motion; target: win; property: "timeMs"; from: 0; to: 220; duration: 220
+        onFinished: win.travelling = false
+    }
+    NumberAnimation { id: intro; target: win; property: "panelProgress"; to: 1; duration: 235; easing.type: Easing.OutCubic }
+    NumberAnimation {
+        id: outro; target: win; property: "panelProgress"; to: 0; duration: 105; easing.type: Easing.InQuad
+        onFinished: win.close()
+    }
+    NumberAnimation { id: reveal; target: win; property: "resultsProgress"; to: 1; duration: 145; easing.type: Easing.OutCubic }
     Timer { id: acknowledge; interval: 2800; onTriggered: win.mockTitle = "" }
     Shortcut {
         sequence: "Escape"
         onActivated: {
             if (grid.activeFocus) search.forceActiveFocus(Qt.BacktabFocusReason)
             else if (search.text.length) { search.text = ""; search.forceActiveFocus() }
-            else win.close()
+            else win.closePreview()
         }
     }
     Shortcut { sequence: "F8"; onActivated: console.info("forma-launcher-state:" + win.report()) }
@@ -180,6 +290,11 @@ Window {
 
     component FocusForm: Canvas {
         property var corners: win.radiusSet()
+        // Restore the dark stroke only once the moving form is inside the
+        // destination's gap; while it crosses neighboring text, use only fill.
+        property real contourStrength: !win.travelling ? 1 :
+           win.travelProgress < .985 ? 0 : (win.travelProgress-.985)/.015
+        onContourStrengthChanged: requestPaint()
         onCornersChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
@@ -192,13 +307,19 @@ Window {
             c.lineTo(w,h-d); c.arcTo(w,h,w-d,h,d); c.lineTo(e,h); c.arcTo(0,h,0,h-e,e)
             c.lineTo(0,a); c.arcTo(0,0,a,0,a); c.closePath()
             c.fillStyle=win.accent; c.fill()
-            c.strokeStyle=win.accentInk; c.lineWidth=2; c.stroke()
+            if (contourStrength>.01) { c.globalAlpha=contourStrength; c.strokeStyle=win.accentInk; c.lineWidth=2; c.stroke() }
         }
     }
 
     Rectangle {
         anchors.fill: parent; radius: 32; color: win.surface
         border.color: win.line; border.width: 1
+        Item {
+            id: panelContents
+            anchors.fill: parent
+            scale: .973 + .027*win.panelProgress
+            opacity: .84 + .16*win.panelProgress
+            transform: Translate { y: win.panelOffset() }
         Rectangle {
             x: 24; y: 22; width: 29; height: 29; radius: 10; color: win.accent
             Text { anchors.centerIn: parent; text: "✦"; color: win.accentInk; font.pixelSize: 20; font.bold: true }
@@ -212,7 +333,7 @@ Window {
             text: "×"; activeFocusOnTab: false
             background: Rectangle { radius: 21; color: closeButton.hovered ? win.line : win.layer }
             contentItem: Text { text: closeButton.text; color: win.ink; font.pixelSize: 22; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-            onClicked: win.close()
+            onClicked: win.closePreview()
         }
 
         TextField {
@@ -252,10 +373,40 @@ Window {
             x: 24; y: 196; width: parent.width-48; height: parent.height-y-73
             cellWidth: width/win.columns; cellHeight: 75
             clip: true; boundsBehavior: Flickable.StopAtBounds
+            opacity: .84 + .16*win.resultsProgress
+            transform: Translate { y: 7*(1-win.resultsProgress) }
+            property int hovered: -1
             model: catalog.results
             currentIndex: win.selected
             activeFocusOnTab: true
             keyNavigationEnabled: false
+            onActiveFocusChanged: if (!activeFocus) win.stopCarrier()
+
+            // Paint below all labels. There is only one accent shape at a time,
+            // including while it crosses the gap; it is never a pointer target.
+            Item {
+                parent: grid.contentItem
+                z: 0
+                Repeater {
+                    model: win.resultCount
+                    delegate: Rectangle {
+                        required property int index
+                        readonly property point cell: win.tilePoint(index)
+                        x: cell.x; y: cell.y
+                        width: grid.cellWidth-8; height: 67; radius: 19
+                        color: grid.hovered === index && !catalog.pending ? win.line : win.layer
+                    }
+                }
+            }
+            FocusForm {
+                parent: grid.contentItem
+                z: 1
+                visible: grid.activeFocus && win.resultCount > 0
+                width: grid.cellWidth-8; height: 67
+                x: win.carrierPosition.x; y: win.carrierPosition.y
+                Accessible.ignored: true
+            }
+
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             Keys.onPressed: e => {
                 if (win.step(e.key)) { e.accepted=true; return }
@@ -274,7 +425,7 @@ Window {
                 id: tile
                 required property var modelData
                 required property int index
-                width: grid.cellWidth-8; height: 67
+                width: grid.cellWidth-8; height: 67; z: 2
                 readonly property bool focused: grid.activeFocus && index === win.selected
                 readonly property real badgeX: badge.x
                 readonly property real badgeRight: badge.x + badge.width
@@ -288,16 +439,14 @@ Window {
                 Accessible.onPressAction: { win.navigate(index, null); win.activate(index) }
 
                 Rectangle {
-                    anchors.fill: parent; radius: 19
-                    color: pointer.containsMouse && !catalog.pending ? win.line : win.layer
-                    visible: !tile.focused
-                }
-                Loader { anchors.fill: parent; active: tile.focused; sourceComponent: FocusForm {} }
-                Rectangle {
                     id: badge
                     x: 15; width: 39; height: 39; radius: 14
                     anchors.verticalCenter: parent.verticalCenter
                     color: tile.focused ? win.surface : win.badgeColors[tile.index%win.badgeColors.length]
+                    // The badge marks the destination immediately; unlike the
+                    // accent carrier it never moves and never covers a label.
+                    border.width: tile.focused && win.travelling ? 1.5 : 0
+                    border.color: win.accentInk
                     AppGlyph { anchors.centerIn: parent; width: 23; height: 23; appId: tile.modelData.id }
                 }
                 Column {
@@ -309,6 +458,8 @@ Window {
                 MouseArea {
                     id: pointer
                     anchors.fill: parent; hoverEnabled: true; enabled: !catalog.pending
+                    onEntered: grid.hovered = tile.index
+                    onExited: if (grid.hovered === tile.index) grid.hovered = -1
                     onClicked: { win.navigate(tile.index, null); win.activate(tile.index) }
                 }
             }
@@ -327,6 +478,7 @@ Window {
             text: win.mockTitle ? win.mockTitle + " · только демонстрация" : "↑↓←→ Выбор   Enter Демо   Esc Назад"
             textFormat: Text.PlainText; elide: Text.ElideRight
             font.pixelSize: 12; color: win.muted
+        }
         }
     }
 }
