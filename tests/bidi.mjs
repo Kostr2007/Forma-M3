@@ -1,0 +1,120 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+export async function launch({ reduced = false } = {}) {
+  const profile = await mkdtemp(join(tmpdir(), 'forma-qa-browser-'));
+  const server = createServer();
+  await new Promise((ok, no) => server.once('error', no).listen(0, '127.0.0.1', ok));
+  const port = server.address().port;
+  await new Promise(ok => server.close(ok));
+  // These preferences affect only this throwaway headless profile.
+  await writeFile(join(profile, 'user.js'), [
+    'user_pref("browser.shell.checkDefaultBrowser", false);',
+    'user_pref("browser.startup.homepage_override.mstone", "ignore");',
+    'user_pref("browser.startup.page", 0);',
+    'user_pref("network.captive-portal-service.enabled", false);',
+    'user_pref("network.connectivity-service.enabled", false);',
+    'user_pref("toolkit.telemetry.enabled", false);',
+    `user_pref("ui.prefersReducedMotion", ${Number(reduced)});`
+  ].join('\n'));
+  const browser = spawn(process.env.FORMA_BROWSER || 'firefox', [
+    '--headless', '--no-remote', '--profile', profile,
+    '--remote-debugging-port', String(port), 'about:blank'
+  ], { env: { ...process.env, MOZ_HEADLESS: '1' } });
+  let ws;
+  const closed = new Promise(ok => browser.once('close', ok));
+  const close = async () => {
+    ws?.close();
+    browser.kill('SIGTERM');
+    const kill = setTimeout(() => browser.kill('SIGKILL'), 3000);
+    await closed;
+    clearTimeout(kill);
+    await rm(profile, { recursive: true, force: true });
+  };
+  try {
+    await new Promise((ok, no) => {
+      let log = '';
+      const timeout = setTimeout(() => no(new Error('Browser startup timeout: ' + log)), 12000);
+      browser.on('error', e => { clearTimeout(timeout); no(e); });
+      browser.on('close', code => { clearTimeout(timeout); no(new Error(`Browser exited ${code}: ${log}`)); });
+      const read = chunk => {
+        log = (log + chunk).slice(-4096);
+        if (log.includes('WebDriver BiDi listening')) {
+          clearTimeout(timeout);
+          ok();
+        }
+      };
+      browser.stderr.on('data', read);
+      browser.stdout.on('data', read);
+    });
+    ws = new WebSocket(`ws://127.0.0.1:${port}/session`);
+    await new Promise((ok, no) => {
+      const t = setTimeout(() => no(new Error('BiDi WebSocket startup timeout')), 5000);
+      ws.addEventListener('open', () => { clearTimeout(t); ok(); }, { once: true });
+      ws.addEventListener('error', () => { clearTimeout(t); no(new Error('Cannot open BiDi WebSocket')); }, { once: true });
+    });
+    let count = 0;
+    const pending = new Map(), events = [];
+    ws.addEventListener('message', ({ data }) => {
+      const event = JSON.parse(data);
+      if (event.type === 'event') { events.push(event); return; }
+      const item = pending.get(event.id);
+      if (!item) return;
+      clearTimeout(item.timer);
+      pending.delete(event.id);
+      event.type === 'success' ? item.ok(event.result) : item.no(new Error(event.error + ': ' + event.message));
+    });
+    const call = (method, params = {}) => new Promise((ok, no) => {
+      const id = ++count;
+      const timer = setTimeout(() => { pending.delete(id); no(new Error('BiDi timeout: ' + method)); }, 10000);
+      pending.set(id, { ok, no, timer });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    const { capabilities } = await call('session.new', { capabilities: {} });
+    await call('session.subscribe', { events: ['log.entryAdded'] });
+    const { contexts } = await call('browsingContext.getTree');
+    const context = contexts[0].context;
+    const evaluate = async code => {
+      const response = await call('script.evaluate', {
+        expression: `(async () => JSON.stringify(await (${code})))()`,
+        target: { context }, awaitPromise: true
+      });
+      if (response.type !== 'success') throw new Error(response.exceptionDetails.text);
+      return response.result.type === 'string' ? JSON.parse(response.result.value) : undefined;
+    };
+    const screenshot = async path => {
+      const { data } = await call('browsingContext.captureScreenshot', { context, origin: 'viewport' });
+      await writeFile(path, Buffer.from(data, 'base64'));
+    };
+    const viewport = (width, height) => call('browsingContext.setViewport', { context, viewport: { width, height }, devicePixelRatio: 1 });
+    const navigate = url => call('browsingContext.navigate', { context, url, wait: 'complete' });
+    const key = value => call('input.performActions', {
+      context, actions: [{ type: 'key', id: 'forma-keyboard', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }]
+    });
+    const keys = async (...values) => { for (const value of values) await key(value); };
+    const click = async selector => {
+      const rect = await evaluate(`(() => {
+        const node = document.querySelector(${JSON.stringify(selector)});
+        if (!node) return null;
+        node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const { x, y, width, height } = node.getBoundingClientRect();
+        const cx = Math.round(x + width / 2), cy = Math.round(y + height / 2);
+        return node.contains(document.elementFromPoint(cx, cy)) ? { cx, cy } : null;
+      })()`);
+      if (!rect) throw new Error('Element not pointer accessible: ' + selector);
+      await call('input.performActions', {
+        context, actions: [{ type: 'pointer', id: 'forma-pointer', parameters: { pointerType: 'mouse' }, actions: [
+          { type: 'pointerMove', origin: 'viewport', x: rect.cx, y: rect.cy, duration: 0 },
+          { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }
+        ] }]
+      });
+    };
+    return { close, evaluate, screenshot, viewport, navigate, key, keys, click, events, capabilities };
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}
