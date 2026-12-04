@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Календарь
+Comment=Планы, встречи и напоминания
+Icon=office-calendar
+Categories=Office;Calendar;
+Exec=forma-fixture-never-run

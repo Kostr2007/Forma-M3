@@ -21,6 +21,7 @@
           default = package;
           forma-m3 = package;
           forma-power-preview = pkgs.qt6Packages.callPackage ./nix/native-package.nix { };
+          forma-launcher-preview = pkgs.qt6Packages.callPackage ./nix/launcher-package.nix { };
         });
 
       checks = forSystems (system:

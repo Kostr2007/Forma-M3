@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Браузер
+Comment=Интернет и чтение
+Icon=web-browser
+Categories=Network;WebBrowser;
+Exec=forma-fixture-never-run

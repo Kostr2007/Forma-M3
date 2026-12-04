@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.21)
+project(FormaLauncherPreview VERSION 0.1.0 LANGUAGES CXX)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Quick QuickControls2)
+qt_standard_project_setup()
+qt_add_executable(forma-launcher-preview main.cpp catalog.cpp catalog.h)
+target_link_libraries(forma-launcher-preview PRIVATE Qt6::Quick Qt6::QuickControls2)
+qt_add_resources(forma-launcher-preview "forma_launcher_qml" PREFIX "/" FILES Launcher.qml)
+file(GLOB bundled_fixtures CONFIGURE_DEPENDS fixtures/*.desktop)
+qt_add_resources(forma-launcher-preview "forma_launcher_fixture" PREFIX "/catalog-fixture"
+    BASE fixtures FILES ${bundled_fixtures})
+install(TARGETS forma-launcher-preview RUNTIME DESTINATION bin)

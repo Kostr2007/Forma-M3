@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Редактор
+Comment=Текст и заметки
+Icon=accessories-text-editor
+Categories=Utility;TextEditor;
+Exec=forma-fixture-never-run

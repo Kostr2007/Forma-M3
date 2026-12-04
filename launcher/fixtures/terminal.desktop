@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Терминал
+Comment=Командная строка и сценарии
+Icon=utilities-terminal
+Categories=System;TerminalEmulator;
+Exec=forma-fixture-never-run

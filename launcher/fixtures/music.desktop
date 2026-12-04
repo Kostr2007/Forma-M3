@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Музыка
+Comment=Альбомы, звук и подборки
+Icon=multimedia-audio-player
+Categories=AudioVideo;Audio;
+Exec=forma-fixture-never-run

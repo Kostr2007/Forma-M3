@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Настройки
+Comment=Рабочий стол и оформление
+Icon=preferences-system
+Categories=Settings;
+Exec=forma-fixture-never-run

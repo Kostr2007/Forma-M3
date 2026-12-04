@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Калькулятор
+Comment=Вычисления и перевод величин
+Icon=accessories-calculator
+Categories=Utility;Calculator;
+Exec=forma-fixture-never-run

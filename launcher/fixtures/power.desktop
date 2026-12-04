@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Питание
+Comment=Макет управления сеансом
+Icon=system-shutdown
+Categories=System;
+Exec=forma-fixture-never-run

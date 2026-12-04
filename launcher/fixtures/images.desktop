@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Галерея
+Comment=Изображения, съёмка и обои
+Icon=applications-graphics
+Categories=Graphics;Viewer;
+Exec=forma-fixture-never-run

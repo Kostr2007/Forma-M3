@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Файлы
+Comment=Домашняя папка и документы
+Icon=system-file-manager
+Categories=System;FileManager;
+Exec=forma-fixture-never-run
