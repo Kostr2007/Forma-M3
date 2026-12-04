@@ -14,8 +14,14 @@
       nixosModules.default = module;
 
       packages = forSystems (system:
-        let package = (pkgsFor system).callPackage ./nix/package.nix { };
-        in { default = package; forma-m3 = package; });
+        let
+          pkgs = pkgsFor system;
+          package = pkgs.callPackage ./nix/package.nix { };
+        in {
+          default = package;
+          forma-m3 = package;
+          forma-power-preview = pkgs.qt6Packages.callPackage ./nix/native-package.nix { };
+        });
 
       checks = forSystems (system:
         let

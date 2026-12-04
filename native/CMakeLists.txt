@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.21)
+project(FormaPowerPreview VERSION 0.1.0 LANGUAGES CXX)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Quick QuickControls2)
+qt_add_executable(forma-power-preview main.cpp)
+target_link_libraries(forma-power-preview PRIVATE Qt6::Quick Qt6::QuickControls2)
+qt_add_resources(forma-power-preview "forma_qml" PREFIX "/" FILES Power.qml)
+install(TARGETS forma-power-preview RUNTIME DESTINATION bin)
