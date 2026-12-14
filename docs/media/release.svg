@@ -1,0 +1,8 @@
+<svg viewBox="0 0 106 42" width="106" height="42" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Версия 0.2.0">
+  <rect width="106" height="42" rx="21" fill="#ffe5b5"/>
+  <g fill="none" stroke="#593514" stroke-width="2" stroke-linejoin="round">
+    <path d="M16 13H24L33 22L25 30L16 21Z"/>
+    <circle cx="21" cy="18" r="1"/>
+  </g>
+  <text x="42" y="26" fill="#593514" font-family="system-ui, sans-serif" font-size="14" font-weight="650">v0.2.0</text>
+</svg>

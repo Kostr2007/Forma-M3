@@ -1,0 +1,49 @@
+<svg viewBox="0 0 1200 286" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="name">
+  <title id="name">Forma</title>
+  <defs>
+    <clipPath id="bounds"><rect width="1200" height="286" rx="54"/></clipPath>
+    <path id="spark" d="M0-24Q3-3 24 0Q3 3 0 24Q-3 3-24 0Q-3-3 0-24"/>
+    <path id="petal" d="M-19-43C-22-79 22-79 19-43L0-10Z"/>
+    <path id="crest" d="M620 310C742 290 767 182 903 195S1061 196 1210 94V310Z"/>
+  </defs>
+  <g clip-path="url(#bounds)">
+    <path fill="#ffe5e3" d="M0 0H1200V286H0Z"/>
+    <path fill="#ffb5b8" d="M618 0H1200V286H680C803 241 834 47 618 0Z"/>
+    <circle cx="1026" cy="112" r="87" fill="#ffedbf"/>
+    <path fill="#ee877f" d="M570 290C711 240 753 100 900 138S1068 241 1222 137V320Z"/>
+    <path fill="#ae4d5c" d="M660 298C748 264 773 136 906 162S1088 263 1210 151V318Z"/>
+    <use href="#crest" fill="#6b3546"/>
+    <path fill="#3c202c" d="M725 305C830 152 921 294 1082 201Q1192 132 1226 72V310Z"/>
+    <g stroke="#ffc2be" stroke-width="2" opacity=".48" fill="none">
+      <path d="M919 305C1019 251 1143 255 1220 134"/>
+      <path d="M961 305C1061 257 1154 269 1220 165"/>
+      <path d="M1009 305C1072 274 1164 281 1220 197"/>
+      <path d="M1062 305C1132 283 1199 282 1220 230"/>
+    </g>
+    <path d="M634 187C673 211 754 159 800 106S765 22 768 92Q770 132 855 114" stroke="#753645" fill="none" stroke-width="3.5" stroke-dasharray="3 10" stroke-linecap="round"/>
+    <g fill="#fff3eb">
+      <use href="#spark" transform="translate(697 82) scale(.93)"/>
+      <use href="#spark" transform="translate(1144 63) scale(.73)"/>
+      <use href="#spark" transform="translate(837 46) scale(.44)"/>
+    </g>
+    <g transform="translate(867 94) rotate(-13)" stroke-linejoin="round">
+      <path d="M0 0L48 44L25 46L10 64Z" fill="#331b27" stroke="#ffefe7" stroke-width="10"/>
+      <path d="M12 17L30 35L18 36Z" fill="#ffb7a2"/>
+    </g>
+    <g fill="#381e29" transform="translate(60 62) scale(.87)">
+      <path d="M0 157V24Q0 10 14 10H99Q108 10 108 19V37Q108 44 100 44H40V78H87Q96 78 96 87V103Q96 111 88 111H40V157Q40 165 32 165H8Q0 165 0 157Z"/>
+      <g transform="translate(172 107) scale(.95)" fill="#a93851">
+        <circle r="51"/>
+        <use href="#petal"/><use href="#petal" transform="rotate(36)"/>
+        <use href="#petal" transform="rotate(72)"/><use href="#petal" transform="rotate(108)"/>
+        <use href="#petal" transform="rotate(144)"/><use href="#petal" transform="rotate(180)"/>
+        <use href="#petal" transform="rotate(216)"/><use href="#petal" transform="rotate(252)"/>
+        <use href="#petal" transform="rotate(288)"/><use href="#petal" transform="rotate(324)"/>
+        <path fill="#ffe5e3" d="M-19-5L-5-19Q0-24 5-19L19-5Q24 0 19 5L5 19Q0 24-5 19L-19 5Q-24 0-19-5Z"/>
+      </g>
+      <path d="M248 157V57Q248 49 256 49H276Q283 49 283 56V70Q294 46 319 46Q326 46 326 53V77Q326 84 320 84C301 84 286 91 286 116V157Q286 165 278 165H256Q248 165 248 157Z"/>
+      <path d="M337 157V57Q337 49 345 49H365Q372 49 372 56V64C386 41 423 38 438 66C458 34 513 37 513 91V157Q513 165 505 165H483Q475 165 475 157V98C475 72 444 72 444 100V157Q444 165 436 165H414Q406 165 406 157V98C406 72 375 72 375 100V157Q375 165 367 165H345Q337 165 337 157Z"/>
+      <path fill-rule="evenodd" d="M616 63V56Q616 49 624 49H645Q653 49 653 57V157Q653 165 645 165H624Q616 165 616 157V151C588 187 525 165 525 107C525 50 584 27 616 63ZM564 107C564 145 616 145 616 107C616 69 564 69 564 107Z"/>
+    </g>
+  </g>
+</svg>

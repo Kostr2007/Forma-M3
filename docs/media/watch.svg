@@ -1,0 +1,5 @@
+<svg viewBox="0 0 202 42" width="202" height="42" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Смотреть со звуком">
+  <rect width="202" height="42" rx="21" fill="#98394f"/>
+  <path d="M19 14Q19 11 22 13L33 19.5Q36 21 33 22.5L22 29Q19 31 19 28Z" fill="#fff2ee"/>
+  <text x="44" y="26" fill="#fff2ee" font-family="system-ui, sans-serif" font-size="14" font-weight="600">Смотреть со звуком</text>
+</svg>

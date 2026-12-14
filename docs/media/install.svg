@@ -1,0 +1,5 @@
+<svg viewBox="0 0 133 42" width="133" height="42" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Установка">
+  <rect width="133" height="42" rx="21" fill="#ffdad9"/>
+  <path d="M17 16L22 21L17 26M26 26H33" stroke="#632839" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="42" y="26" fill="#632839" font-family="system-ui, sans-serif" font-size="14" font-weight="600">Установка</text>
+</svg>
