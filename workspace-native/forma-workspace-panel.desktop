@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Forma · Рабочие столы
+Name[en]=Forma Workspaces
+Comment=Окна, рабочие столы i3 и возврат к задаче
+Comment[en]=Switch i3 workspaces and return to your task
+Exec=forma-workspace-panel
+TryExec=forma-workspace-panel
+Icon=forma-workspace-panel
+Terminal=false
+StartupNotify=false
+Categories=Utility;System;
+Keywords=i3;Forma;workspace;

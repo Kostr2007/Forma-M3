@@ -20,7 +20,28 @@
     },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "rofi-material-you": "rofi-material-you"
+      }
+    },
+    "rofi-material-you": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796105019,
+        "narHash": "sha256-W8gXx3Cd8GCdCdDPdVtR2k8eC27a7M6C7OfWnaTVLLM=",
+        "owner": "Kostr2007",
+        "repo": "Rofi-Material-You",
+        "rev": "3ddd5d17af7a95f44938932233b3afc013f870c9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Kostr2007",
+        "repo": "Rofi-Material-You",
+        "type": "github"
       }
     }
   }

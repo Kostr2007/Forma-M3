@@ -1,0 +1,182 @@
+--- a/meson.build
++++ b/meson.build
+@@ -83,6 +83,7 @@
+     xcb,
+     dependency('xcb-aux', required: xcb_opt),
+     dependency('xcb-xkb', required: xcb_opt),
++    dependency('xcb-shape', required: xcb_opt),
+     dependency('xkbcommon-x11', required: xcb_opt),
+     dependency('xcb-ewmh', required: xcb_opt),
+     dependency('xcb-icccm', required: xcb_opt),
+--- a/source/xcb/view.c
++++ b/source/xcb/view.c
+@@ -45,6 +45,8 @@
+ #include <xcb/xcb_ewmh.h>
+ #include <xcb/xcb_icccm.h>
+ #include <xcb/xkb.h>
++#include <xcb/shape.h>
++#include "forma-dock-shape.h"
+ #include <xkbcommon/xkbcommon-x11.h>
+ 
+ #include <cairo-xcb.h>
+@@ -363,6 +365,44 @@
+   state->y += distance_get_pixel(y, ROFI_ORIENTATION_VERTICAL);
+ }
+ 
++// Also bound the X11 window: XRender otherwise treats its transparent corners
++// as occupied pixels on some servers. Reuse exactly the painted path.
++static void xcb_forma_dock_mask(RofiViewState *state) {
++  if (!g_getenv("FORMA_DOCK_ROFI_MODE")) return;
++  const int w = state->width, h = state->height;
++  if (w < 85 || h < 54 || w > 8192 || h > 8192) return;
++  const double cap = CLAMP(rofi_theme_get_integer(WIDGET(state->main_window), "forma-anchor-width", 82), 34, w - 45);
++  cairo_surface_t *mask = cairo_image_surface_create(CAIRO_FORMAT_A8, w, h);
++  if (cairo_surface_status(mask) != CAIRO_STATUS_SUCCESS) { cairo_surface_destroy(mask); return; }
++  cairo_t *cr = cairo_create(mask);
++  forma_dock_outline(cr, w, h, cap);
++  cairo_set_source_rgba(cr, 1, 1, 1, 1);
++  cairo_fill(cr);
++  cairo_destroy(cr);
++  cairo_surface_flush(mask);
++  const unsigned char *data = cairo_image_surface_get_data(mask);
++  const int stride = cairo_image_surface_get_stride(mask);
++  xcb_rectangle_t *rects = g_new(xcb_rectangle_t, h);
++  int count = 0;
++  for (int y = 0; y < h; ++y) {
++    const unsigned char *row = data + y * stride;
++    int a = 0, b = w;
++    while (a < w && row[a] < 96) ++a;
++    while (b > a && row[b - 1] < 96) --b;
++    if (b == a) continue;
++    if (count && rects[count - 1].x == a && rects[count - 1].width == b - a
++        && rects[count - 1].y + rects[count - 1].height == y) {
++      rects[count - 1].height++;
++    } else {
++      rects[count++] = (xcb_rectangle_t){a, y, b - a, 1};
++    }
++  }
++  xcb_shape_rectangles(xcb->connection, XCB_SHAPE_SO_SET, XCB_SHAPE_SK_BOUNDING,
++                       XCB_CLIP_ORDERING_YX_BANDED, CacheState.main_window, 0, 0, count, rects);
++  g_free(rects);
++  cairo_surface_destroy(mask);
++}
++
+ static void xcb_rofi_view_window_update_size(RofiViewState *state) {
+   if (state == NULL) {
+     return;
+@@ -373,6 +413,7 @@
+ 
+   // Display it.
+   xcb_configure_window(xcb->connection, CacheState.main_window, mask, vals);
++  xcb_forma_dock_mask(state);
+   cairo_destroy(XcbState.edit_draw);
+   cairo_surface_destroy(XcbState.edit_surf);
+ 
+@@ -774,8 +815,15 @@
+   // Set the WM_NAME
+   xcb_rofi_view_set_window_title("rofi");
+   const char wm_class_name[] = "rofi\0Rofi";
+-  xcb_icccm_set_wm_class(xcb->connection, box_window, sizeof(wm_class_name),
+-                         wm_class_name);
++  const char forma_name[] = "forma-dock\0Rofi";
++  const char forma_still_name[] = "forma-dock-still\0Rofi";
++  const char *forma = g_getenv("FORMA_DOCK_ROFI_MODE");
++  if (forma && g_str_equal(forma, "motion"))
++    xcb_icccm_set_wm_class(xcb->connection, box_window, sizeof(forma_name), forma_name);
++  else if (g_strcmp0(g_getenv("FORMA_REPORT_MAP"), "still") == 0)
++    xcb_icccm_set_wm_class(xcb->connection, box_window, sizeof(forma_still_name), forma_still_name);
++  else
++    xcb_icccm_set_wm_class(xcb->connection, box_window, sizeof(wm_class_name), wm_class_name);
+ 
+   TICK_N("setup window name and class");
+   const char *transparency =
+@@ -854,6 +902,7 @@
+       g_debug("Re-size window based external request: %d %d", state->width,
+               state->height);
+       widget_resize(WIDGET(state->main_window), state->width, state->height);
++      xcb_forma_dock_mask(state);
+     }
+   }
+ }
+--- a/source/view.c
++++ b/source/view.c
+@@ -29,6 +29,7 @@
+ #define G_LOG_DOMAIN "View"
+ 
+ #include <config.h>
++#include "forma-dock-shape.h"
+ #include <locale.h>
+ #include <math.h>
+ #include <signal.h>
+@@ -2004,6 +2005,19 @@
+ #ifdef ENABLE_XCB
+   if (xcb->connection) {
+     xcb_map_window(xcb->connection, CacheState.main_window);
++    if (g_getenv("FORMA_REPORT_MAP")) {
++      static gboolean forma_reported = FALSE;
++      xcb_get_window_attributes_reply_t *attr = xcb_get_window_attributes_reply(
++          xcb->connection, xcb_get_window_attributes(xcb->connection, CacheState.main_window), NULL);
++      const gboolean visible = attr && attr->map_state == XCB_MAP_STATE_VIEWABLE;
++      free(attr);
++      if (visible && !forma_reported) {
++        forma_reported = TRUE;
++        xcb_flush(xcb->connection);
++        fputs("FORMA_DOCK_MAPPED\n", stderr);
++        fflush(stderr);
++      }
++    }
+   }
+ #endif
+   widget_queue_redraw(WIDGET(state->main_window));
+@@ -2289,6 +2303,19 @@
+   return OPEN_ANIMATION_NONE;
+ }
+ 
++// Paint one connected silhouette underneath the unscaled launcher contents.
++static void rofi_draw_forma_dock(widget *win, cairo_t *d) {
++  const double w = widget_get_width(win), h = widget_get_height(win);
++  if (w < 85 || h < 54) return;
++  const double cap = CLAMP(rofi_theme_get_integer(win, "forma-anchor-width", 82), 34, w - 45);
++  cairo_save(d);
++  cairo_set_source_rgb(d, 0.15, 0.12, 0.13);
++  rofi_theme_get_color(win, "forma-anchor-fill", d);
++  forma_dock_outline(d, w, h, cap);
++  cairo_fill(d);
++  cairo_restore(d);
++}
++
+ void rofi_view_draw_main_window(RofiViewState *state, cairo_t *d) {
+   widget *win = WIDGET(state->main_window);
+   rofi_animation_begin_frame();
+@@ -2305,6 +2328,11 @@
+     rofi_animation_set_epoch(now);
+   }
+ 
++  if (g_getenv("FORMA_DOCK_ROFI_MODE")) {
++    rofi_draw_forma_dock(win, d);
++    widget_draw(win, d);
++    return;
++  }
+   OpenAnimation type = rofi_view_get_open_animation(win);
+   if (type == OPEN_ANIMATION_NONE || !rofi_animation_enabled()) {
+     widget_draw(win, d);
+--- /dev/null
++++ b/include/forma-dock-shape.h
+@@ -0,0 +1,17 @@
++#pragma once
++#include <cairo.h>
++#include <glib.h>
++#include <math.h>
++
++static inline void forma_dock_outline(cairo_t *d, double w, double h, double cap) {
++  const double top = 21, radius = 22;
++  cairo_move_to(d, 0, 0);
++  cairo_line_to(d, cap, 0);
++  cairo_line_to(d, cap, 7);
++  cairo_curve_to(d, cap, 17, cap + 9, top, cap + 23, top);
++  cairo_line_to(d, w - radius, top);
++  cairo_arc(d, w - radius, top + radius, radius, -G_PI_2, 0);
++  cairo_arc(d, w - radius, h - radius, radius, 0, G_PI_2);
++  cairo_arc(d, radius, h - radius, radius, G_PI_2, G_PI);
++  cairo_close_path(d);
++}

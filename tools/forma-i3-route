@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -eu
+state="$HOME/.local/state/forma-native/desktop-release"
+route=${1:-}
+case "$route" in
+  rofiKeyboard|controls|calendar|overview) page=$route ;;
+  all-spaces) page=overview ;;
+  *) exit 2 ;;
+esac
+app="$state/status-package/bin/forma-workspace-panel"
+if [[ -x "$app" ]] && systemctl --user is-active --quiet forma-native.service && "$app" --show "$page"; then
+  exit 0
+fi
+case "$route" in
+  rofiKeyboard) exec rofi -show drun -theme launcher ;;
+  controls) exec m3-popup control-center ;;
+  calendar) exec m3-popup calendar ;;
+  overview) exec skippy-xd --expose ;;
+  all-spaces) exec skippy-xd --paging ;;
+esac

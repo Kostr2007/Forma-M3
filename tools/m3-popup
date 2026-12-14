@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Optional PATH adapter. Keep the system m3-popup reachable for the Eww fallback.
+set -eu
+original=${FORMA_EWW_POPUP:-}
+if [[ -z "$original" ]]; then
+    while IFS= read -r path; do
+        if [[ ! "$path" -ef "$0" ]]; then original=$path; break; fi
+    done < <(type -ap m3-popup)
+fi
+panel="$HOME/.local/state/forma-native/desktop-release/status-package/bin/forma-workspace-panel"
+if [[ -x "$panel" && ${FORMA_CLOSE_EWW_ONLY:-0} != 1 ]]; then
+    case "${1:-}" in
+        control-center)
+            if "$panel" --show controls; then exit 0; fi ;;
+        close|calendar)
+            "$panel" --dismiss-controls || : ;;
+    esac
+fi
+[[ -x "$original" && ! "$original" -ef "$0" ]] || exit 127
+exec "$original" "$@"

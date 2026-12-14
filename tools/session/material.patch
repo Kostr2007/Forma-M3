@@ -1,0 +1,447 @@
+--- a/i3lock.c
++++ b/i3lock.c
+@@ -235,6 +235,12 @@
+ static struct xkb_state *xkb_state;
+ static struct xkb_context *xkb_context;
+ static struct xkb_keymap *xkb_keymap;
++
++bool show_caps_lock_indicator(void) {
++    return show_modkey_text && xkb_state &&
++           xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED) > 0;
++}
++
+ #if XKBCOMPOSE == 1
+ static struct xkb_compose_table *xkb_compose_table;
+ static struct xkb_compose_state *xkb_compose_state;
+--- a/i3lock.h
++++ b/i3lock.h
+@@ -1,6 +1,10 @@
+ #ifndef _I3LOCK_H
+ #define _I3LOCK_H
+ 
++#include <stdbool.h>
++
++bool show_caps_lock_indicator(void);
++
+ // boy i sure hope this doesnt change in the future
+ #define NANOSECONDS_IN_SECOND 1000000000
+ 
+--- a/unlock_indicator.c
++++ b/unlock_indicator.c
+@@ -718,7 +718,361 @@
+     return draw_data;
+ }
+ 
+-static void draw_elements(cairo_t *const ctx, DrawData const *const draw_data) {
++typedef struct {
++    bool enabled;
++    bool erasing;
++    double entrance;
++    double pulse;
++    double rejection;
++} MaterialFrame;
++
++extern struct ev_loop *main_loop;
++extern bool redraw_thread;
++
++static struct {
++    ev_timer timer;
++    double duration;
++    double opened_at;
++    double pulse_at;
++    double auth_changed_at;
++    auth_state_t auth;
++    unlock_state_t previous_key;
++    bool erasing;
++} material_motion = {.duration = -1.0};
++
++static void material_motion_tick(EV_P_ ev_timer *watcher, int revents) {
++    (void)watcher;
++    (void)revents;
++    redraw_screen();
++}
++
++static double material_progress(double elapsed, double length) {
++    return fmin(1.0, fmax(0.0, elapsed / length));
++}
++
++static double material_decelerate(double progress) {
++    const double rest = 1.0 - progress;
++    return 1.0 - rest * rest * rest;
++}
++
++static double material_spring(double progress) {
++    const double rest = progress - 1.0;
++    return 1.0 + rest * rest * (2.0 * rest + 1.0);
++}
++
++static MaterialFrame material_frame(void) {
++    MaterialFrame frame = {.entrance = 1, .pulse = 1, .rejection = 1};
++    if (redraw_thread)
++        return frame;
++
++    if (material_motion.duration < 0) {
++        const char *setting = getenv("M3_LOCK_MOTION_MS");
++        char *end = NULL;
++        const long milliseconds = setting ? strtol(setting, &end, 10) : 0;
++        material_motion.duration = end && !*end && milliseconds > 0 && milliseconds <= 600
++                                       ? milliseconds / 1000.0 : 0;
++    }
++    const double duration = material_motion.duration;
++    if (duration == 0)
++        return frame;
++
++    /* The pre-grab pixmap starts at the same pose as the first animated frame.
++     * Only the foreground moves; the wallpaper and scrim remain opaque. */
++    frame.enabled = true;
++    if (!main_loop) {
++        frame.entrance = auth_state == STATE_AUTH_IDLE ? 0 : 1;
++        return frame;
++    }
++
++    struct timespec stamp;
++    if (clock_gettime(CLOCK_MONOTONIC, &stamp) != 0)
++        return frame;
++    const double now = stamp.tv_sec + stamp.tv_nsec / 1e9;
++    if (material_motion.opened_at == 0) {
++        material_motion.opened_at = now;
++        ev_timer_init(&material_motion.timer, material_motion_tick, 1.0 / 30, 1.0 / 30);
++    }
++
++    if (auth_state != material_motion.auth) {
++        material_motion.auth = auth_state;
++        material_motion.auth_changed_at = now;
++        material_motion.pulse_at = 0;
++    }
++    /* These transient native key states are rendered once before being reset. */
++    const bool empty_erase = unlock_state == STATE_NOTHING_TO_DELETE &&
++                             material_motion.previous_key != STATE_NOTHING_TO_DELETE;
++    if (auth_state == STATE_AUTH_IDLE &&
++        (unlock_state == STATE_KEY_ACTIVE || unlock_state == STATE_BACKSPACE_ACTIVE || empty_erase)) {
++        material_motion.pulse_at = now;
++        material_motion.erasing = unlock_state != STATE_KEY_ACTIVE;
++    }
++    material_motion.previous_key = unlock_state;
++    frame.erasing = material_motion.erasing;
++
++    if (auth_state == STATE_AUTH_IDLE) {
++        frame.entrance = material_progress(now - material_motion.opened_at, duration * 1.2);
++        if (material_motion.pulse_at != 0)
++            frame.pulse = material_progress(now - material_motion.pulse_at, duration * 0.76);
++    } else if (auth_state == STATE_AUTH_WRONG) {
++        frame.rejection = material_progress(now - material_motion.auth_changed_at, duration * 1.05);
++    }
++
++    /* PAM verification stays synchronous, with a fully visible status frame. */
++    const bool moving = frame.entrance < 1 || frame.pulse < 1 || frame.rejection < 1;
++    if (moving && !ev_is_active(&material_motion.timer))
++        ev_timer_start(main_loop, &material_motion.timer);
++    else if (!moving && ev_is_active(&material_motion.timer))
++        ev_timer_stop(main_loop, &material_motion.timer);
++    return frame;
++}
++
++static void material_source(cairo_t *ctx, rgba_t color) {
++    cairo_set_source_rgba(ctx, color.red, color.green, color.blue, color.alpha);
++}
++
++static void material_round_rect(cairo_t *ctx, double x, double y, double width,
++                                double height, double radius) {
++    cairo_new_sub_path(ctx);
++    cairo_arc(ctx, x + width - radius, y + radius, radius, -M_PI / 2, 0);
++    cairo_arc(ctx, x + width - radius, y + height - radius, radius, 0, M_PI / 2);
++    cairo_arc(ctx, x + radius, y + height - radius, radius, M_PI / 2, M_PI);
++    cairo_arc(ctx, x + radius, y + radius, radius, M_PI, 3 * M_PI / 2);
++    cairo_close_path(ctx);
++}
++
++static cairo_text_extents_t material_measure(cairo_t *ctx, const text_t *text,
++                                              double size, double max_width) {
++    cairo_text_extents_t bounds;
++    cairo_set_font_face(ctx, text->font);
++    cairo_set_font_size(ctx, size);
++    cairo_text_extents(ctx, text->str, &bounds);
++    if (bounds.width > max_width) {
++        cairo_set_font_size(ctx, size * max_width / bounds.width);
++        cairo_text_extents(ctx, text->str, &bounds);
++    }
++    return bounds;
++}
++
++static void material_center_text(cairo_t *ctx, const text_t *text,
++                                 cairo_text_extents_t bounds, double x, double y) {
++    material_source(ctx, text->color);
++    cairo_move_to(ctx, x - bounds.x_bearing - bounds.width / 2,
++                  y - bounds.y_bearing - bounds.height / 2);
++    cairo_show_text(ctx, text->str);
++}
++
++static void material_pill(cairo_t *ctx, double x, double y, double width,
++                          double height, rgba_t color) {
++    material_round_rect(ctx, x - width / 2, y - height / 2, width, height, height / 2);
++    material_source(ctx, color);
++    cairo_fill(ctx);
++}
++
++static void draw_material_scrim(cairo_t *ctx, double width, double height) {
++    /* A concentrated surface tint makes the text legible over either light
++     * or dark wallpaper without hiding the outer parts of the image. */
++    cairo_set_source_rgba(ctx, background.red, background.green, background.blue, 0.23);
++    cairo_paint(ctx);
++    cairo_save(ctx);
++    cairo_scale(ctx, fmin(width * 0.65, 570), fmin(height * 0.7, 415));
++    cairo_pattern_t *scrim = cairo_pattern_create_radial(0, -0.1, 0, 0, -0.1, 1.25);
++    cairo_pattern_add_color_stop_rgba(scrim, 0.0, background.red, background.green, background.blue, 0.93);
++    cairo_pattern_add_color_stop_rgba(scrim, 0.48, background.red, background.green, background.blue, 0.89);
++    cairo_pattern_add_color_stop_rgba(scrim, 1.0, background.red, background.green, background.blue, 0.0);
++    cairo_set_source(ctx, scrim);
++    cairo_arc(ctx, 0, -0.1, 1.25, 0, 2 * M_PI);
++    cairo_fill(ctx);
++    cairo_pattern_destroy(scrim);
++    cairo_restore(ctx);
++}
++
++static void draw_material_ring(cairo_t *ctx, double y, bool checking, bool failed,
++                               const MaterialFrame *frame) {
++    const double radius = 48;
++    const bool erasing = frame->enabled ? frame->pulse < 1 && frame->erasing
++                                        : unlock_state == STATE_BACKSPACE_ACTIVE || unlock_state == STATE_NOTHING_TO_DELETE;
++    const bool feedback = frame->enabled ? frame->pulse < 1 : unlock_state == STATE_KEY_ACTIVE || erasing;
++    const bool typing = input_position > 0;
++    const rgba_t accent = failed ? ringwrong16 : checking ? ringver16 : erasing ? bshl16 : keyhl16;
++    const rgba_t face = failed ? insidewrong16 : checking ? insidever16 : inside16;
++    const double entry_scale = 0.64 + 0.36 * material_spring(frame->entrance);
++    const double pulse_scale = 1.0 - (erasing ? -0.041 : 0.095) * (1.0 - material_spring(frame->pulse));
++    const double reject_tail = 1.0 - frame->rejection;
++    const double shake = 0; /* Keep the anchor fixed on retry. */
++    const double ring_scale = entry_scale * pulse_scale * (1.0 + 0.07 * reject_tail * reject_tail);
++
++    cairo_save(ctx);
++    cairo_translate(ctx, shake, y);
++    cairo_scale(ctx, ring_scale, ring_scale);
++    /* A scalloped medallion. The center stays legible while the crown turns
++     * with the same finite entrance and key pulses as the native indicator. */
++    const double opening = material_decelerate(frame->entrance);
++    const double recoil = sin(M_PI * frame->pulse);
++    const double turn = (1 - opening) * -1.32 + (erasing ? -1 : 1) * recoil * .25
++        + (failed ? .7 * reject_tail : 0);
++    const double orbit = checking ? 41 : 49 + recoil * 5 + reject_tail * 8;
++    material_source(ctx, accent);
++    for (int i = 0; i < 10; ++i) {
++        const double a = turn + i * M_PI / 5.0;
++        const double r = orbit * (.60 + .40 * opening);
++        cairo_new_sub_path(ctx);
++        cairo_arc(ctx, cos(a)*r, sin(a)*r, 21, 0, 2*M_PI);
++    }
++    cairo_new_sub_path(ctx); cairo_arc(ctx, 0, 0, 55, 0, 2*M_PI);
++    cairo_fill(ctx);
++    material_source(ctx, face);
++    cairo_arc(ctx, 0, 0, radius, 0, 2*M_PI);
++    cairo_fill(ctx);
++    cairo_set_line_width(ctx, 3);
++
++    cairo_set_line_cap(ctx, CAIRO_LINE_CAP_ROUND);
++    cairo_set_line_join(ctx, CAIRO_LINE_JOIN_ROUND);
++    if (checking || (!failed && feedback)) {
++        rgba_t stroke = accent;
++        double start = checking ? -M_PI / 2 : erasing ? M_PI / 3 : -5 * M_PI / 6;
++        double sweep = checking ? 1.3 * M_PI : 0.58 * M_PI;
++        if (!checking && frame->enabled) {
++            const double travel = material_decelerate(frame->pulse);
++            start += (erasing ? -0.34 : 0.37) * M_PI * travel;
++            sweep = M_PI * (0.36 + 0.30 * sin(M_PI * frame->pulse));
++            stroke.alpha *= 1.0 - frame->pulse * frame->pulse;
++        }
++        material_source(ctx, stroke);
++        if (checking) { cairo_move_to(ctx, -18, radius); cairo_line_to(ctx, 18, radius); } else cairo_arc(ctx, 0, 0, radius-8, start, start + sweep);
++        cairo_stroke(ctx);
++    }
++
++    if (failed) {
++        material_source(ctx, wrong16);
++        cairo_set_line_width(ctx, 4);
++        cairo_move_to(ctx, -9, -9);
++        cairo_line_to(ctx, 9, 9);
++        cairo_move_to(ctx, -9, 9);
++        cairo_line_to(ctx, 9, -9);
++        cairo_stroke(ctx);
++    } else if (checking || typing) {
++        /* A fixed mask responds to activity without showing the buffer length. */
++        const int dots = checking ? 3 : 4;
++        rgba_t dot = checking ? verif16 : time16;
++        for (int i = 0; i < dots; i++) {
++            dot.alpha = checking ? 1.0 - 0.23 * i : time16.alpha;
++            material_source(ctx, dot);
++            cairo_arc(ctx, (i - (dots - 1) / 2.0) * 13, 0, 3.2, 0, 2 * M_PI);
++            cairo_fill(ctx);
++        }
++    } else {
++        material_source(ctx, accent);
++        cairo_set_line_width(ctx, 3.1);
++        cairo_move_to(ctx, -9, -3);
++        cairo_line_to(ctx, -9, -10);
++        cairo_curve_to(ctx, -9, -22, 9, -22, 9, -10);
++        cairo_line_to(ctx, 9, -3);
++        cairo_stroke(ctx);
++        material_round_rect(ctx, -15, -3, 30, 23, 6);
++        cairo_stroke(ctx);
++        cairo_move_to(ctx, 0, 6);
++        cairo_line_to(ctx, 0, 11);
++        cairo_stroke(ctx);
++    }
++    cairo_restore(ctx);
++}
++
++static void draw_material_lock(cairo_t *ctx, const DrawData *data, double width, double height,
++                               const MaterialFrame *frame) {
++    const bool checking = auth_state == STATE_AUTH_VERIFY || auth_state == STATE_AUTH_LOCK;
++    const bool failed = auth_state == STATE_AUTH_WRONG || auth_state == STATE_I3LOCK_LOCK_FAILED;
++    const double scale = fmin(1.36, fmin(width / 760, height / 790));
++    if (scale <= 0)
++        return;
++
++    cairo_save(ctx);
++    cairo_rectangle(ctx, data->screen_x, data->screen_y, width, height);
++    cairo_clip(ctx);
++    cairo_translate(ctx, data->screen_x + width / 2, data->screen_y + height / 2);
++    cairo_scale(ctx, scale, scale);
++    draw_material_scrim(ctx, width / scale, height / scale);
++
++    const bool entering = frame->entrance < 1;
++    const double entrance = material_decelerate(frame->entrance);
++    if (entering) {
++        cairo_rectangle(ctx, -320, -235, 640, 455);
++        cairo_clip(ctx);
++        cairo_push_group(ctx);
++        cairo_translate(ctx, 0, 20.0 * (1.0 - entrance));
++    }
++
++    /* A single tonal face for the clock and its paired date, including on
++     * bright wallpapers. Keep the existing foreground ink and layout. */
++    if (data->date_text.show || data->time_text.show) {
++        material_round_rect(ctx, -202, -227, 404, 167, 58);
++        material_source(ctx, (rgba_t){background.red, background.green, background.blue, 0.88});
++        cairo_fill(ctx);
++    }
++    if (data->date_text.show) {
++        cairo_text_extents_t date = material_measure(ctx, &data->date_text, 21, 450);
++        material_center_text(ctx, &data->date_text, date, 0, -198);
++    }
++    if (data->time_text.show) {
++        cairo_text_extents_t clock = material_measure(ctx, &data->time_text, 112, 540);
++        material_center_text(ctx, &data->time_text, clock, 0, -121);
++    }
++
++    if (unlock_indicator) {
++        draw_material_ring(ctx, 20, checking, failed, frame);
++
++        const text_t *status = checking || failed ? &data->status_text : &data->greeter_text;
++        if (status->show && status->str[0]) {
++            cairo_text_extents_t bounds = material_measure(ctx, status, 20, 360);
++            const double status_y = 119;
++            if (checking || failed)
++                material_pill(ctx, 0, status_y, bounds.width + 38, 36, failed ? insidewrong16 : insidever16);
++            material_center_text(ctx, status, bounds, 0, status_y);
++        }
++
++        const bool show_caps = show_caps_lock_indicator();
++        text_t caps = {.str = "Caps Lock", .color = modif16};
++
++        const text_t *layout = &data->keylayout_text;
++        const bool has_layout = layout->show && layout->str[0];
++        cairo_text_extents_t layout_bounds, caps_bounds;
++        double layout_width = 0, caps_width = 0;
++        if (has_layout) {
++            layout_bounds = material_measure(ctx, layout, 14, 130);
++            layout_width = fmax(52, layout_bounds.width + 24);
++        }
++        if (show_caps) {
++            caps.font = get_font_face(WRONG_FONT);
++            caps_bounds = material_measure(ctx, &caps, 14, 130);
++            caps_width = caps_bounds.width + 24;
++        }
++        const double gap = has_layout && show_caps ? 8 : 0;
++        if (has_layout) {
++            const double x = -(caps_width + gap) / 2;
++            material_pill(ctx, x, 170, layout_width, 32, bar16);
++            layout_bounds = material_measure(ctx, layout, 14, 130);
++            material_center_text(ctx, layout, layout_bounds, x, 170);
++        }
++        if (show_caps) {
++            const double x = (layout_width + gap) / 2;
++            material_pill(ctx, x, 170, caps_width, 32, inside16);
++            caps_bounds = material_measure(ctx, &caps, 14, 130);
++            material_center_text(ctx, &caps, caps_bounds, x, 170);
++        }
++    }
++    if (entering) {
++        cairo_pop_group_to_source(ctx);
++        cairo_paint_with_alpha(ctx, 0.28 + 0.72 * entrance);
++    }
++    cairo_restore(ctx);
++}
++
++static void draw_elements(cairo_t *const ctx, DrawData const *const draw_data,
++                          const MaterialFrame *frame, double width, double height) {
++    if (frame) {
++        draw_material_lock(ctx, draw_data, width, height, frame);
++        return;
++    }
++
+     // indicator stuff
+     if (!bar_enabled) {
+         draw_indic(ctx, draw_data->indicator_x, draw_data->indicator_y);
+@@ -761,6 +1115,9 @@
+  * Renders the lock screen on the provided drawable with the given resolution.
+  */
+ void render_lock(uint32_t *resolution, xcb_drawable_t drawable) {
++    const char *material_mode = getenv("M3_LOCK_SCREEN");
++    const bool material = material_mode && strcmp(material_mode, "1") == 0;
++    const MaterialFrame frame = material ? material_frame() : (MaterialFrame){0};
+     const double scaling_factor = get_dpi_value() / 96.0;
+     int button_diameter_physical = ceil(scaling_factor * BUTTON_DIAMETER);
+     DEBUG("scaling_factor is %.f, physical diameter is %d px\n",
+@@ -936,8 +1293,10 @@
+         time(&rawtime);
+         timeinfo = localtime(&rawtime);
+ 
+-        strftime(draw_data.time_text.str, 40, time_format, timeinfo);
+-        if (*draw_data.time_text.str) {
++        const size_t time_length = strftime(draw_data.time_text.str,
++                                            material ? sizeof(draw_data.time_text.str) : 40,
++                                            time_format, timeinfo);
++        if (material ? time_length > 0 : *draw_data.time_text.str) {
+             draw_data.time_text.show = true;
+             draw_data.time_text.size = time_size;
+             draw_data.time_text.outline_width = timeoutlinewidth;
+@@ -946,8 +1305,10 @@
+             draw_data.time_text.font = get_font_face(TIME_FONT);
+             draw_data.time_text.align = time_align;
+         }
+-        strftime(draw_data.date_text.str, 40, date_format, timeinfo);
+-        if (*draw_data.date_text.str) {
++        const size_t date_length = strftime(draw_data.date_text.str,
++                                            material ? sizeof(draw_data.date_text.str) : 40,
++                                            date_format, timeinfo);
++        if (material ? date_length > 0 : *draw_data.date_text.str) {
+             draw_data.date_text.show = true;
+             draw_data.date_text.size = date_size;
+             draw_data.date_text.outline_width = dateoutlinewidth;
+@@ -1102,7 +1463,7 @@
+             DEBUG("Status at %fx%f on screen %d\n", draw_data.status_text.x, draw_data.status_text.y, current_screen + 1);
+             DEBUG("Mod at %fx%f on screen %d\n", draw_data.mod_text.x, draw_data.mod_text.y, current_screen + 1);
+             // scale_draw_data(&draw_data, scaling_factor);
+-            draw_elements(ctx, &draw_data);
++            draw_elements(ctx, &draw_data, material ? &frame : NULL, width, height);
+         }
+     } else {
+         /* We have no information about the screen sizes/positions, so we just
+@@ -1170,7 +1531,7 @@
+         DEBUG("Status at %fx%f\n", draw_data.status_text.x, draw_data.status_text.y);
+         DEBUG("Mod at %fx%f\n", draw_data.mod_text.x, draw_data.mod_text.y);
+ 
+-        draw_elements(ctx, &draw_data);
++        draw_elements(ctx, &draw_data, material ? &frame : NULL, width, height);
+     }
+ 
+     te_free(te_ind_x_expr);

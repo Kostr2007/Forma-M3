@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# The regular i3lock process owns the session from start to finish.
+set -eu
+export M3_LOCK_SCREEN=1 M3_LOCK_MOTION_MS="${M3_LOCK_MOTION_MS:-280}"
+exec "$1" --nofork --color=1b181f --clock --force-clock --indicator \
+  --time-str '%H:%M' --date-str '%a, %-d %B' --time-font='DejaVu Sans:style=Bold' \
+  --date-font='DejaVu Sans' --verif-font='DejaVu Sans' --wrong-font='DejaVu Sans' --greeter-font='DejaVu Sans' \
+  --time-color=f0e9f1ff --date-color=cec4d1ff --greeter-color=f0e9f1ff \
+  --inside-color=514064ff --ring-color=dec1f8ff --keyhl-color=dec1f8ff --bshl-color=efd0dfff \
+  --insidever-color=514064ff --ringver-color=dec1f8ff --verif-color=f4e3ffff \
+  --insidewrong-color=71222aff --ringwrong-color=ffb4abff --wrong-color=ffdad6ff \
+  --layout-color=f4e3ffff --bar-color=514064ff --modif-color=fed2dfff \
+  --greeter-text='Сеанс заблокирован' --verif-text='Проверяем…' --wrong-text='Неверный пароль. Повторите попытку.' \
+  --noinput-text='' --lock-text='Блокируем…' --lockfailed-text='Ошибка блокировки' --keylayout 2 --ignore-empty-password
